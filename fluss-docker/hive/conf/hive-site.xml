@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<?xml-stylesheet type="text/xsl" href="configuration.xsl"?>
+<!--
+   Licensed to the Apache Software Foundation (ASF) under one or more
+   contributor license agreements.  See the NOTICE file distributed with
+   this work for additional information regarding copyright ownership.
+   The ASF licenses this file to You under the Apache License, Version 2.0
+   (the "License"); you may not use this file except in compliance with
+   the License.  You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+-->
+<configuration>
+  <!-- Hive Metastore 数据库连接配置 -->
+  <property>
+    <name>javax.jdo.option.ConnectionURL</name>
+    <value>jdbc:mysql://hive-metastore-db:3306/hive_metastore?useSSL=false&amp;allowPublicKeyRetrieval=true&amp;serverTimezone=UTC</value>
+    <description>JDBC connect string for a JDBC metastore</description>
+  </property>
+
+  <property>
+    <name>javax.jdo.option.ConnectionDriverName</name>
+    <value>com.mysql.cj.jdbc.Driver</value>
+    <description>Driver class name for a JDBC metastore</description>
+  </property>
+
+  <property>
+    <name>javax.jdo.option.ConnectionUserName</name>
+    <value>hive_user</value>
+    <description>Username to use against metastore database</description>
+  </property>
+
+  <property>
+    <name>javax.jdo.option.ConnectionPassword</name>
+    <value>hive_pass_2024</value>
+    <description>Password to use against metastore database</description>
+  </property>
+
+  <!-- Hive Metastore 服务配置 -->
+  <property>
+    <name>hive.metastore.uris</name>
+    <value>thrift://hive-metastore:9083</value>
+    <description>Thrift URI for the remote metastore</description>
+  </property>
+
+  <property>
+    <name>hive.metastore.warehouse.dir</name>
+    <value>/opt/hive/data/warehouse</value>
+    <description>Location of default database for the warehouse</description>
+  </property>
+
+  <!-- Schema 验证配置 -->
+  <property>
+    <name>hive.metastore.schema.verification</name>
+    <value>false</value>
+    <description>Enforce metastore schema version consistency</description>
+  </property>
+
+  <property>
+    <name>hive.metastore.schema.verification.record.version</name>
+    <value>false</value>
+    <description>Record schema version in metastore</description>
+  </property>
+
+  <property>
+    <name>datanucleus.schema.autoCreateAll</name>
+    <value>true</value>
+    <description>Auto create metastore schema</description>
+  </property>
+
+  <property>
+    <name>datanucleus.fixedDatastore</name>
+    <value>false</value>
+    <description>Allow schema modifications</description>
+  </property>
+
+  <!-- 兼容性配置 -->
+  <property>
+    <name>hive.metastore.try.direct.sql</name>
+    <value>true</value>
+    <description>Whether to try direct SQL generation</description>
+  </property>
+
+  <property>
+    <name>hive.metastore.client.socket.timeout</name>
+    <value>600</value>
+    <description>MetaStore Client socket timeout in seconds</description>
+  </property>
+
+  <property>
+    <name>hive.metastore.connect.retries</name>
+    <value>5</value>
+    <description>Number of retries while opening a connection to metastore</description>
+  </property>
+
+  <!-- 事务配置 -->
+  <property>
+    <name>hive.support.concurrency</name>
+    <value>true</value>
+    <description>Enable Hive's Table Lock Manager Service</description>
+  </property>
+
+  <property>
+    <name>hive.enforce.bucketing</name>
+    <value>true</value>
+    <description>Whether bucketing is enforced</description>
+  </property>
+
+  <property>
+    <name>hive.exec.dynamic.partition.mode</name>
+    <value>nonstrict</value>
+    <description>Dynamic partitioning mode</description>
+  </property>
+
+  <property>
+    <name>hive.txn.manager</name>
+    <value>org.apache.hadoop.hive.ql.lockmgr.DbTxnManager</value>
+    <description>Transaction manager for Hive</description>
+  </property>
+
+  <property>
+    <name>hive.compactor.initiator.on</name>
+    <value>true</value>
+    <description>Whether to run the compactor initiator in this metastore instance</description>
+  </property>
+
+  <property>
+    <name>hive.compactor.worker.threads</name>
+    <value>1</value>
+    <description>Number of compactor worker threads to run on this metastore instance</description>
+  </property>
+
+  <!-- 日志配置 -->
+  <property>
+    <name>hive.log.explain.output</name>
+    <value>false</value>
+    <description>Whether to log explain output to console</description>
+  </property>
+
+  <!-- 安全配置 -->
+  <property>
+    <name>hive.metastore.sasl.enabled</name>
+    <value>false</value>
+    <description>If true, the metastore Thrift interface will be secured with SASL</description>
+  </property>
+
+  <!-- 性能优化配置 -->
+  <property>
+    <name>hive.metastore.batch.retrieve.max</name>
+    <value>300</value>
+    <description>Maximum number of objects (tables/partitions) can be retrieved from metastore in one batch</description>
+  </property>
+
+  <property>
+    <name>hive.metastore.batch.retrieve.table.partition.max</name>
+    <value>1000</value>
+    <description>Maximum number of table partitions that metastore internally retrieves in one batch</description>
+  </property>
+
+</configuration>

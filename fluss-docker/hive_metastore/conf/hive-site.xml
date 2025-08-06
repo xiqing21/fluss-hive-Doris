@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<?xml-stylesheet type="text/xsl" href="configuration.xsl"?>
+<!--
+  =====================================================
+  Hive Metastore 配置文件
+  功能：配置 Hive Metastore 连接 MySQL 数据库
+  版本：v1.0
+  创建时间：2024-01-15
+  =====================================================
+-->
+<configuration>
+  <!-- Metastore 数据库连接配置 -->
+  <property>
+    <name>javax.jdo.option.ConnectionURL</name>
+    <value>jdbc:mysql://hive-metastore-db:3306/hive_metastore?useSSL=false&amp;allowPublicKeyRetrieval=true&amp;serverTimezone=Asia/Shanghai</value>
+    <description>MySQL 数据库连接 URL</description>
+  </property>
+
+  <property>
+    <name>javax.jdo.option.ConnectionDriverName</name>
+    <value>com.mysql.cj.jdbc.Driver</value>
+    <description>MySQL JDBC 驱动类名</description>
+  </property>
+
+  <property>
+    <name>javax.jdo.option.ConnectionUserName</name>
+    <value>hive_user</value>
+    <description>数据库连接用户名</description>
+  </property>
+
+  <property>
+    <name>javax.jdo.option.ConnectionPassword</name>
+    <value>hive_pass_2024</value>
+    <description>数据库连接密码</description>
+  </property>
+
+  <!-- Metastore 服务配置 -->
+  <property>
+    <name>hive.metastore.uris</name>
+    <value>thrift://hive-metastore:9083</value>
+    <description>Metastore 服务地址</description>
+  </property>
+
+  <property>
+    <name>hive.metastore.port</name>
+    <value>9083</value>
+    <description>Metastore 服务端口</description>
+  </property>
+
+  <property>
+    <name>hive.metastore.warehouse.dir</name>
+    <value>/opt/hive/data/warehouse</value>
+    <description>Hive 数据仓库目录</description>
+  </property>
+
+  <!-- 数据库连接池配置 -->
+  <property>
+    <name>datanucleus.connectionPool.maxPoolSize</name>
+    <value>20</value>
+    <description>连接池最大连接数</description>
+  </property>
+
+  <property>
+    <name>datanucleus.connectionPool.minPoolSize</name>
+    <value>5</value>
+    <description>连接池最小连接数</description>
+  </property>
+
+  <!-- Schema 验证配置 -->
+  <property>
+    <name>hive.metastore.schema.verification</name>
+    <value>false</value>
+    <description>禁用 Schema 验证</description>
+  </property>
+
+  <property>
+    <name>hive.metastore.schema.verification.record.version</name>
+    <value>false</value>
+    <description>禁用版本记录验证</description>
+  </property>
+
+  <!-- 自动创建 Schema -->
+  <property>
+    <name>datanucleus.autoCreateSchema</name>
+    <value>true</value>
+    <description>自动创建数据库 Schema</description>
+  </property>
+
+  <property>
+    <name>datanucleus.autoCreateTables</name>
+    <value>true</value>
+    <description>自动创建数据库表</description>
+  </property>
+
+  <property>
+    <name>datanucleus.autoCreateColumns</name>
+    <value>true</value>
+    <description>自动创建数据库列</description>
+  </property>
+
+  <!-- 事务配置 -->
+  <property>
+    <name>hive.support.concurrency</name>
+    <value>true</value>
+    <description>支持并发访问</description>
+  </property>
+
+  <property>
+    <name>hive.enforce.bucketing</name>
+    <value>true</value>
+    <description>强制分桶</description>
+  </property>
+
+  <property>
+    <name>hive.exec.dynamic.partition.mode</name>
+    <value>nonstrict</value>
+    <description>动态分区模式</description>
+  </property>
+
+  <!-- 统计信息配置 -->
+  <property>
+    <name>hive.stats.autogather</name>
+    <value>true</value>
+    <description>自动收集统计信息</description>
+  </property>
+
+  <!-- 安全配置 -->
+  <property>
+    <name>hive.metastore.sasl.enabled</name>
+    <value>false</value>
+    <description>禁用 SASL 认证</description>
+  </property>
+
+  <!-- 日志配置 -->
+  <property>
+    <name>hive.log.level</name>
+    <value>INFO</value>
+    <description>日志级别</description>
+  </property>
+
+  <!-- 兼容性配置 -->
+  <property>
+    <name>hive.metastore.client.capability.check</name>
+    <value>false</value>
+    <description>禁用客户端能力检查</description>
+  </property>
+
+  <!-- Flink 集成配置 -->
+  <property>
+    <name>hive.metastore.event.db.notification.api.auth</name>
+    <value>false</value>
+    <description>禁用事件通知认证</description>
+  </property>
+
+  <property>
+    <name>hive.metastore.disallow.incompatible.col.type.changes</name>
+    <value>false</value>
+    <description>允许不兼容的列类型变更</description>
+  </property>
+
+</configuration>

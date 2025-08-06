@@ -1,0 +1,498 @@
+# Fluss 架构改进版 - Docker Compose 配置
+# 新增 Apache Doris 集群和 Hive Metastore 服务
+# 支持从 PostgreSQL 源端通过 Flink CDC 到 Doris 目标端的完整数据流
+
+networks:
+  fluss-sgcc-network:
+    driver: bridge
+    name: fluss-sgcc-network
+
+services:
+  # ==========================================
+  # 协调服务层
+  # ==========================================
+  zookeeper:
+    container_name: zookeeper-sgcc
+    hostname: zookeeper
+    image: zookeeper:3.9.2
+    ports:
+      - "2181:2181"
+    environment:
+      ZOO_MY_ID: 1
+      ZOO_SERVERS: server.1=0.0.0.0:2888:3888;2181
+    healthcheck:
+      test: ["CMD", "echo", "ruok", "|", "nc", "localhost", "2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: always
+    networks:
+      - fluss-sgcc-network
+
+  # ==========================================
+  # 数据源层 - PostgreSQL Source
+  # ==========================================
+  postgres-sgcc-source:
+    container_name: postgres-sgcc-source
+    hostname: postgres-sgcc-source
+    image: postgres:15
+    ports:
+      - "5442:5432"
+    environment:
+      POSTGRES_DB: sgcc_source_db
+      POSTGRES_USER: sgcc_user
+      POSTGRES_PASSWORD: sgcc_pass_2024
+    command: >
+      postgres -c wal_level=logical 
+               -c max_replication_slots=20 
+               -c max_wal_senders=20
+               -c shared_preload_libraries='pg_stat_statements'
+               -c track_activities=on
+               -c track_counts=on
+    volumes:
+      - ./postgres_source/init:/docker-entrypoint-initdb.d
+      - postgres_sgcc_source_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sgcc_user -d sgcc_source_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - fluss-sgcc-network
+
+  # ==========================================
+  # 元数据管理层 - Hive Metastore
+  # ==========================================
+  hive-metastore-db:
+    container_name: hive-metastore-db
+    hostname: hive-metastore-db
+    image: mysql:8.0
+    ports:
+      - "3307:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: hive_pass_2024
+      MYSQL_DATABASE: hive_metastore
+      MYSQL_USER: hive_user
+      MYSQL_PASSWORD: hive_pass_2024
+    volumes:
+      - hive_metastore_db_data:/var/lib/mysql
+      - ./hive/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "hive_user", "-phive_pass_2024"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - fluss-sgcc-network
+
+  hive-metastore:
+    container_name: hive-metastore
+    hostname: hive-metastore
+    image: apache/hive:3.1.3
+    ports:
+      - "9083:9083"
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: mysql
+      SERVICE_OPTS: >
+        -Djavax.jdo.option.ConnectionDriverName=com.mysql.cj.jdbc.Driver
+        -Djavax.jdo.option.ConnectionURL=jdbc:mysql://hive-metastore-db:3306/hive_metastore?useSSL=false&allowPublicKeyRetrieval=true
+        -Djavax.jdo.option.ConnectionUserName=hive_user
+        -Djavax.jdo.option.ConnectionPassword=hive_pass_2024
+        -Dhive.metastore.schema.verification=false
+        -Dhive.metastore.schema.verification.record.version=false
+        -Djavax.jdo.option.ConnectionDriverName=com.mysql.cj.jdbc.Driver
+    volumes:
+      - hive_warehouse:/opt/hive/data/warehouse
+      - ./hive/conf:/opt/hive/conf
+    depends_on:
+      hive-metastore-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "netstat", "-ln", "|", "grep", "9083"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - fluss-sgcc-network
+
+  # ==========================================
+  # 流存储层 - Fluss
+  # ==========================================
+  coordinator-server:
+    container_name: coordinator-server-sgcc
+    hostname: coordinator-server
+    image: fluss/fluss:0.7.0
+    command: coordinatorServer
+    ports:
+      - "9123:9123"
+    environment:
+      FLUSS_PROPERTIES: |
+        zookeeper.address: zookeeper:2181
+        bind.listeners: FLUSS://coordinator-server:9123
+        remote.data.dir: /tmp/fluss/remote-data
+        datalake.format: paimon
+        datalake.paimon.metastore: filesystem
+        datalake.paimon.warehouse: /tmp/paimon
+    volumes:
+      - shared-tmpfs:/tmp/paimon
+      - fluss_coordinator_data:/tmp/fluss
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - fluss-sgcc-network
+
+  tablet-server:
+    container_name: tablet-server-sgcc
+    hostname: tablet-server
+    image: fluss/fluss:0.7.0
+    command: tabletServer
+    ports:
+      - "9124:9123"
+    environment:
+      FLUSS_PROPERTIES: |
+        zookeeper.address: zookeeper:2181
+        bind.listeners: FLUSS://tablet-server:9123
+        data.dir: /tmp/fluss/data
+        remote.data.dir: /tmp/fluss/remote-data
+        kv.snapshot.interval: 0s
+        datalake.format: paimon
+        datalake.paimon.metastore: filesystem
+        datalake.paimon.warehouse: /tmp/paimon
+    volumes:
+      - shared-tmpfs:/tmp/paimon
+      - fluss_tablet_data:/tmp/fluss
+    depends_on:
+      coordinator-server:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - fluss-sgcc-network
+
+  # ==========================================
+  # 流处理层 - Flink
+  # ==========================================
+  jobmanager:
+    container_name: jobmanager-sgcc
+    hostname: jobmanager
+    image: fluss/quickstart-flink:1.20-0.7.0
+    command: jobmanager
+    ports:
+      - "8091:8081"
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        execution.checkpointing.interval: 30s
+        execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+        state.backend: hashmap
+        state.checkpoints.dir: file:///tmp/flink-checkpoints
+        state.savepoints.dir: file:///tmp/flink-savepoints
+        parallelism.default: 4
+        table.sql-dialect: hive
+        sql-client.execution.result-mode: table
+    volumes:
+      - shared-tmpfs:/tmp/paimon
+      - flink_checkpoints:/tmp/flink-checkpoints
+      - flink_savepoints:/tmp/flink-savepoints
+      # PostgreSQL CDC 连接器
+      - ./fluss/jars/postgresql-42.7.7.jar:/opt/flink/lib/postgresql-42.7.7.jar
+      - ./fluss/jars/flink-sql-connector-postgres-cdc-3.1.1.jar:/opt/flink/lib/flink-sql-connector-postgres-cdc-3.1.1.jar
+      # Doris 连接器
+      - ./fluss/jars/flink-connector-doris-1.20.jar:/opt/flink/lib/flink-connector-doris-1.20.jar
+      # Hive Catalog 连接器
+      - ./fluss/jars/flink-sql-connector-hive-3.1.3.jar:/opt/flink/lib/flink-sql-connector-hive-3.1.3.jar
+      - ./fluss/jars/mysql-connector-java-8.0.33.jar:/opt/flink/lib/mysql-connector-java-8.0.33.jar
+      # Hive 配置
+      - ./hive/conf:/opt/hive/conf
+    depends_on:
+      coordinator-server:
+        condition: service_started
+      hive-metastore:
+        condition: service_healthy
+      doris-fe:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/overview"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - fluss-sgcc-network
+
+  taskmanager-1:
+    container_name: taskmanager-sgcc-1
+    hostname: taskmanager-1
+    image: fluss/quickstart-flink:1.20-0.7.0
+    command: taskmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 10
+        taskmanager.memory.process.size: 2048m
+        taskmanager.memory.framework.off-heap.size: 256m
+        parallelism.default: 4
+    volumes:
+      - shared-tmpfs:/tmp/paimon
+      - flink_checkpoints:/tmp/flink-checkpoints
+      - flink_savepoints:/tmp/flink-savepoints
+      # PostgreSQL CDC 连接器
+      - ./fluss/jars/postgresql-42.7.7.jar:/opt/flink/lib/postgresql-42.7.7.jar
+      - ./fluss/jars/flink-sql-connector-postgres-cdc-3.1.1.jar:/opt/flink/lib/flink-sql-connector-postgres-cdc-3.1.1.jar
+      # Doris 连接器
+      - ./fluss/jars/flink-connector-doris-1.20.jar:/opt/flink/lib/flink-connector-doris-1.20.jar
+      # Hive Catalog 连接器
+      - ./fluss/jars/flink-sql-connector-hive-3.1.3.jar:/opt/flink/lib/flink-sql-connector-hive-3.1.3.jar
+      - ./fluss/jars/mysql-connector-java-8.0.33.jar:/opt/flink/lib/mysql-connector-java-8.0.33.jar
+      # Hive 配置
+      - ./hive/conf:/opt/hive/conf
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+    networks:
+      - fluss-sgcc-network
+
+  taskmanager-2:
+    container_name: taskmanager-sgcc-2
+    hostname: taskmanager-2
+    image: fluss/quickstart-flink:1.20-0.7.0
+    command: taskmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 10
+        taskmanager.memory.process.size: 2048m
+        taskmanager.memory.framework.off-heap.size: 256m
+        parallelism.default: 4
+    volumes:
+      - shared-tmpfs:/tmp/paimon
+      - flink_checkpoints:/tmp/flink-checkpoints
+      - flink_savepoints:/tmp/flink-savepoints
+      # PostgreSQL CDC 连接器
+      - ./fluss/jars/postgresql-42.7.7.jar:/opt/flink/lib/postgresql-42.7.7.jar
+      - ./fluss/jars/flink-sql-connector-postgres-cdc-3.1.1.jar:/opt/flink/lib/flink-sql-connector-postgres-cdc-3.1.1.jar
+      # Doris 连接器
+      - ./fluss/jars/flink-connector-doris-1.20.jar:/opt/flink/lib/flink-connector-doris-1.20.jar
+      # Hive Catalog 连接器
+      - ./fluss/jars/flink-sql-connector-hive-3.1.3.jar:/opt/flink/lib/flink-sql-connector-hive-3.1.3.jar
+      - ./fluss/jars/mysql-connector-java-8.0.33.jar:/opt/flink/lib/mysql-connector-java-8.0.33.jar
+      # Hive 配置
+      - ./hive/conf:/opt/hive/conf
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+    networks:
+      - fluss-sgcc-network
+
+  # ==========================================
+  # OLAP 存储层 - Apache Doris
+  # ==========================================
+  doris-fe:
+    container_name: doris-fe
+    hostname: doris-fe
+    image: apache/doris:2.1.0-fe-x86_64
+    ports:
+      - "8030:8030"  # HTTP 端口
+      - "9030:9030"  # MySQL 协议端口
+      - "9010:9010"  # 内部通信端口
+    environment:
+      FE_SERVERS: "fe1:doris-fe:9010"
+      FE_ID: 1
+    volumes:
+      - doris_fe_data:/opt/apache-doris/fe/doris-meta
+      - ./doris/fe/conf:/opt/apache-doris/fe/conf
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8030/api/bootstrap"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+    networks:
+      - fluss-sgcc-network
+
+  doris-be:
+    container_name: doris-be
+    hostname: doris-be
+    image: apache/doris:2.1.0-be-x86_64
+    ports:
+      - "8040:8040"  # HTTP 端口
+      - "9060:9060"  # 内部通信端口
+      - "8060:8060"  # 数据传输端口
+    environment:
+      FE_SERVERS: "fe1:doris-fe:9010"
+      BE_ADDR: "doris-be:9060"
+    volumes:
+      - doris_be_data:/opt/apache-doris/be/storage
+      - ./doris/be/conf:/opt/apache-doris/be/conf
+    depends_on:
+      doris-fe:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8040/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - fluss-sgcc-network
+
+  # ==========================================
+  # SQL 客户端
+  # ==========================================
+  sql-client:
+    container_name: sql-client-sgcc
+    hostname: sql-client
+    image: fluss/quickstart-flink:1.20-0.7.0
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        rest.address: jobmanager
+        rest.port: 8081
+        table.sql-dialect: hive
+    volumes:
+      - shared-tmpfs:/tmp/paimon
+      - ./fluss/sql:/opt/sql
+      - ./sql/improved:/opt/sql/improved
+      # 连接器 JAR 包
+      - ./fluss/jars/postgresql-42.7.7.jar:/opt/flink/lib/postgresql-42.7.7.jar
+      - ./fluss/jars/flink-sql-connector-postgres-cdc-3.1.1.jar:/opt/flink/lib/flink-sql-connector-postgres-cdc-3.1.1.jar
+      - ./fluss/jars/flink-connector-doris-1.20.jar:/opt/flink/lib/flink-connector-doris-1.20.jar
+      - ./fluss/jars/flink-sql-connector-hive-3.1.3.jar:/opt/flink/lib/flink-sql-connector-hive-3.1.3.jar
+      - ./fluss/jars/mysql-connector-java-8.0.33.jar:/opt/flink/lib/mysql-connector-java-8.0.33.jar
+      # Hive 配置
+      - ./hive/conf:/opt/hive/conf
+    command:
+      - bash
+      - -c
+      - |
+        echo 'Waiting for all services to be ready...'
+        sleep 60
+        
+        echo '========================================='
+        echo '🚀 国网电力监控系统 - Fluss架构改进版 Ready!'
+        echo '========================================='
+        echo 'SQL Client is ready. You can now connect and execute SQL files.'
+        echo 'Available SQL files:'
+        echo '  1. /opt/sql/improved/01_init_hive_catalog.sql'
+        echo '  2. /opt/sql/improved/02_create_doris_tables.sql'
+        echo '  3. /opt/sql/improved/03_register_cdc_sources.sql'
+        echo '  4. /opt/sql/improved/04_register_doris_sinks.sql'
+        echo '  5. /opt/sql/improved/05_cdc_to_doris_pipeline.sql'
+        echo ''
+        echo 'To connect: docker exec -it sql-client-sgcc ./sql-client'
+        echo '========================================='
+        echo 'Services Status:'
+        echo '  - PostgreSQL Source: postgres-sgcc-source:5442'
+        echo '  - Apache Doris FE: doris-fe:8030 (Web UI), doris-fe:9030 (MySQL)'
+        echo '  - Apache Doris BE: doris-be:8040'
+        echo '  - Hive Metastore: hive-metastore:9083'
+        echo '  - Fluss Coordinator: coordinator-server:9123'
+        echo '  - Flink JobManager: jobmanager:8091'
+        echo '  - ZooKeeper: zookeeper:2181'
+        echo '========================================='
+        echo 'Fluss with Doris and Hive Metastore is ready!'
+        echo 'Paimon warehouse: /tmp/paimon'
+        echo 'Hive warehouse: /opt/hive/data/warehouse'
+        echo '========================================='
+        
+        tail -f /dev/null
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+      tablet-server:
+        condition: service_started
+      doris-be:
+        condition: service_healthy
+      hive-metastore:
+        condition: service_healthy
+    networks:
+      - fluss-sgcc-network
+
+  # ==========================================
+  # 监控可视化层 - Grafana
+  # ==========================================
+  grafana:
+    container_name: sgcc-grafana
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin123
+      GF_INSTALL_PLUGINS: grafana-clock-panel,grafana-simple-json-datasource,doris-datasource
+    volumes:
+      - grafana-storage:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+      - ./grafana/datasources:/etc/grafana/provisioning/datasources
+    depends_on:
+      doris-be:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - fluss-sgcc-network
+
+  # ==========================================
+  # 监控服务 - Prometheus (可选)
+  # ==========================================
+  prometheus:
+    container_name: prometheus-sgcc
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    networks:
+      - fluss-sgcc-network
+
+# ==========================================
+# 数据卷定义
+# ==========================================
+volumes:
+  # Flink 相关
+  flink_checkpoints:
+    name: flink_checkpoints
+  flink_savepoints:
+    name: flink_savepoints
+  
+  # Fluss 相关
+  fluss_coordinator_data:
+    name: fluss_coordinator_data
+  fluss_tablet_data:
+    name: fluss_tablet_data
+  
+  # PostgreSQL 相关
+  postgres_sgcc_source_data:
+    name: postgres_sgcc_source_data
+  
+  # Doris 相关
+  doris_fe_data:
+    name: doris_fe_data
+  doris_be_data:
+    name: doris_be_data
+  
+  # Hive Metastore 相关
+  hive_metastore_db_data:
+    name: hive_metastore_db_data
+  hive_warehouse:
+    name: hive_warehouse
+  
+  # 监控相关
+  grafana-storage:
+    name: grafana-storage
+  prometheus_data:
+    name: prometheus_data
+  
+  # 共享存储
+  shared-tmpfs:
+    driver: local
+    driver_opts:
+      device: tmpfs
+      type: tmpfs
